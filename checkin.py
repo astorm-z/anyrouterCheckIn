@@ -276,6 +276,7 @@ async def main():
     total_count = len(accounts)
     notification_content = []
     current_balances = {}
+    failed_accounts = []  # 记录失败的账号
 
     for i, account in enumerate(accounts):
         account_key = f'account_{i + 1}'
@@ -283,6 +284,9 @@ async def main():
             success, user_info = await check_in_account(account, i)
             if success:
                 success_count += 1
+            else:
+                # 记录失败的账号信息
+                failed_accounts.append({'index': i, 'account': account})
 
             account_name = get_account_display_name(account, i)
             # 如果签到失败
@@ -312,6 +316,59 @@ async def main():
             account_name = get_account_display_name(account, i)
             logger.error(f'[FAILED] {account_name} processing exception: {e}')
             notification_content.append(f'[FAIL] {account_name} exception: {str(e)[:50]}...')
+            # 记录异常的账号也加入失败列表
+            failed_accounts.append({'index': i, 'account': account})
+
+    # 检查是否有失败的账号，如果有则等待5分钟后重试
+    if failed_accounts:
+        logger.warning(f'[RETRY] Found {len(failed_accounts)} failed accounts, will retry after 5 minutes...')
+        await asyncio.sleep(300)  # 等待5分钟（300秒）
+
+        logger.info('[RETRY] Starting to retry failed accounts...')
+        retry_failed = []  # 记录重试后仍然失败的账号
+
+        for failed_item in failed_accounts:
+            i = failed_item['index']
+            account = failed_item['account']
+            account_key = f'account_{i + 1}'
+            account_name = get_account_display_name(account, i)
+
+            try:
+                logger.info(f'[RETRY] Retrying {account_name}...')
+                success, user_info = await check_in_account(account, i)
+
+                if success:
+                    success_count += 1
+                    logger.success(f'[RETRY SUCCESS] {account_name} retry successful!')
+
+                    # 更新通知内容中的状态
+                    for idx, content in enumerate(notification_content):
+                        if account_name in content and '[FAIL]' in content:
+                            # 更新状态为成功
+                            account_result = f'[SUCCESS] (Retry) {account_name}'
+                            if user_info and user_info.get('success'):
+                                account_result += f'\n{user_info["display"]}'
+                            notification_content[idx] = account_result
+                            break
+
+                    # 更新余额数据
+                    if user_info and user_info.get('success'):
+                        current_quota = user_info['quota']
+                        current_used = user_info['used_quota']
+                        current_balances[account_key] = {'quota': current_quota, 'used': current_used}
+                else:
+                    retry_failed.append(account_name)
+                    logger.error(f'[RETRY FAILED] {account_name} retry still failed')
+
+                # 重试账号间延迟
+                await asyncio.sleep(2)
+
+            except Exception as e:
+                retry_failed.append(account_name)
+                logger.error(f'[RETRY FAILED] {account_name} retry exception: {e}')
+
+        if retry_failed:
+            logger.warning(f'[RETRY] {len(retry_failed)} accounts still failed after retry: {", ".join(retry_failed)}')
 
     # 添加所有成功账号到通知内容
     for i, account in enumerate(accounts):
