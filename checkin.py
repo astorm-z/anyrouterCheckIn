@@ -120,7 +120,7 @@ def get_user_info(session, headers):
         return {'success': False, 'error': f'Failed to get user info: {str(e)[:50]}...'}
 
 
-async def check_in_account(account_info, account_index):
+async def check_in_account(account_info, account_index, is_retry=False):
     """为单个账号执行签到操作 (requests 版本)"""
     account_name = get_account_display_name(account_info, account_index)
     logger.info(f'\n[PROCESSING] Starting to process {account_name}')
@@ -232,8 +232,18 @@ async def check_in_account(account_info, account_index):
             try:
                 result = response.json()
                 logger.info(f"Sign-in JSON response: {result}")
-                # 兼容多种响应字段：ret=1 或 code=0 或 success=true
-                if result.get('ret') == 1 or result.get('code') == 0 or result.get('success'):
+
+                # 检查基本成功标识：ret=1 或 code=0 或 success=true
+                basic_success = result.get('ret') == 1 or result.get('code') == 0 or result.get('success')
+
+                if basic_success:
+                    # 首次签到时需要检查message字段是否包含"签到成功"
+                    if not is_retry:
+                        message = result.get('msg', result.get('message', ''))
+                        if '签到成功' not in message:
+                            logger.error(f'[FAILED] {account_name}: Check-in failed - Message does not contain "签到成功": {message}')
+                            return False, user_info
+
                     logger.success(f'[SUCCESS] {account_name}: Check-in successful!')
                     return True, user_info
                 else:
@@ -335,7 +345,7 @@ async def main():
 
             try:
                 logger.info(f'[RETRY] Retrying {account_name}...')
-                success, user_info = await check_in_account(account, i)
+                success, user_info = await check_in_account(account, i, is_retry=True)
 
                 if success:
                     success_count += 1
