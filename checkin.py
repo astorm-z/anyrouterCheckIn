@@ -8,6 +8,8 @@ import re
 import json
 import os
 import sys
+import random
+import argparse
 from datetime import datetime
 
 import requests
@@ -19,6 +21,9 @@ from notify import notify
 load_dotenv()
 
 BALANCE_HASH_FILE = 'balance_hash.txt'
+
+# 全局变量用于存储是否跳过延迟
+SKIP_DELAY = False
 
 
 def load_accounts():
@@ -123,6 +128,16 @@ def get_user_info(session, headers):
 async def check_in_account(account_info, account_index, is_retry=False):
     """为单个账号执行签到操作 (requests 版本)"""
     account_name = get_account_display_name(account_info, account_index)
+
+    # 在签到前随机暂停 10-30 分钟（除非使用 -i 参数跳过）
+    if not is_retry and not SKIP_DELAY:
+        sleep_seconds = random.randint(600, 1800)  # 600秒=10分钟, 1800秒=30分钟
+        sleep_minutes = sleep_seconds / 60
+        logger.info(f'[DELAY] {account_name}: 随机延迟 {sleep_minutes:.1f} 分钟后开始签到...')
+        await asyncio.sleep(sleep_seconds)
+    elif not is_retry and SKIP_DELAY:
+        logger.info(f'[INFO] {account_name}: 跳过延迟，立即开始签到')
+
     logger.info(f'\n[PROCESSING] Starting to process {account_name}')
 
     # 解析账号配置
@@ -449,6 +464,20 @@ def hexXor(s1, s2):
 
 def run_main():
     """运行主函数的包装函数"""
+    global SKIP_DELAY
+
+    # 解析命令行参数
+    parser = argparse.ArgumentParser(description='AnyRouter.top 自动签到脚本')
+    parser.add_argument('-i', '--immediate', action='store_true',
+                       help='跳过延迟，立即执行签到')
+    args = parser.parse_args()
+
+    # 设置全局变量
+    SKIP_DELAY = args.immediate
+
+    if SKIP_DELAY:
+        logger.info('[INFO] 使用 -i 参数，将跳过所有延迟')
+
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
